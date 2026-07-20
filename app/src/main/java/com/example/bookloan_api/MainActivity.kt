@@ -24,6 +24,7 @@ import java.util.concurrent.Executors
 class MainActivity : AppCompatActivity() {
     //'executor' creates a background thread to handle our API calls so the app doesn't freeze.
     private val executor = Executors.newSingleThreadExecutor()
+
     // 'handler' acts as a bridge back to the Main thread.
     // it uses this handler to update the UI (like TextViews), because ONLY the Main thread can touch the UI.
     private val handler = Handler(Looper.getMainLooper())
@@ -61,7 +62,11 @@ class MainActivity : AppCompatActivity() {
                     val id = idText.toInt()
                     getLoanById(id)
                 } catch (e: NumberFormatException) {
-                    Toast.makeText(this, "Please enter a valid numeric Loan ID.", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        this,
+                        "Please enter a valid numeric Loan ID.",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
             } else {
                 Toast.makeText(this, "Please enter a Loan ID.", Toast.LENGTH_SHORT).show()
@@ -91,7 +96,11 @@ class MainActivity : AppCompatActivity() {
                     val id = idText.toInt()
                     deleteLoanById(id)
                 } catch (e: NumberFormatException) {
-                    Toast.makeText(this, "Please enter a valid numeric Loan ID.", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        this,
+                        "Please enter a valid numeric Loan ID.",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
             } else {
                 Toast.makeText(this, "Please enter a Loan ID.", Toast.LENGTH_SHORT).show()
@@ -119,9 +128,10 @@ class MainActivity : AppCompatActivity() {
                                 // Use Gson to convert the JSON string into a Kotlin List of 'Loan' objects
                                 val loans = Gson().fromJson(json, Array<Loan>::class.java).toList()
                                 if (loans.isNotEmpty()) {
-                                    val formattedOutput = loans.joinToString(separator = "\n\n") { loan ->
-                                        "Loan ID: ${loan.loanID}\nAmount: ${loan.amount}\nMember ID: ${loan.memberID}\nMessage: ${loan.message}"
-                                    }
+                                    val formattedOutput =
+                                        loans.joinToString(separator = "\n\n") { loan ->
+                                            "Loan ID: ${loan.loanID}\nAmount: ${loan.amount}\nMember ID: ${loan.memberID}\nMessage: ${loan.message}"
+                                        }
                                     outputTextView.text = formattedOutput
                                 } else {
                                     outputTextView.text = "No loans found."
@@ -132,6 +142,7 @@ class MainActivity : AppCompatActivity() {
                                 outputTextView.text = "Error: Could not parse server response."
                             }
                         }
+
                         is Result.Failure -> {
                             val ex = result.getException()
                             Log.e("GetAllLoans", "API Error: ${ex.message}")
@@ -142,26 +153,164 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
-}
 
-private fun getLoanById(id: Int) {
 
-}
+    private fun getLoanById(id: Int) {
+        val url = "BASE_URL/$id"
+        outputTextView.text = "Fetching  loan with ID"
 
-private fun getLoansByMemberId(memberid: String) {
+        executor.execute {
+            url.httpGet().responseString { _, response, result ->
+                handler.post {
+                    //Http Status 404 means "Not Found". we check this before trying to parse the data
+                    if(response.statusCode == 404)
+                    {
+                        outputTextView.text = "Loan with ID $id not found."
+                        return@post //Exit the handler block early
+                    }
+                    when(result) {
+                        is Result.Success -> {
+                            try {
+                                //Parse a single loan
+                                val loan = Gson().fromJson(result.get(), Loan::class.java)
+                                val formattedOutput = "Loan ID: ${loan.loanID}\nAmount: " +
+                                        "${loan.amount}\nMember ID: ${loan.memberID}\nMessage: " +
+                                        "${loan.message}"
+                                outputTextView.text = formattedOutput
+                            } catch(e: JsonSyntaxException) {
+                                Log.e("GetLoanById", "JSON parsing error: ${e.message}")
+                                outputTextView.text = "Error: Cold not parse server response"
+                            }
+                        }
+                        is Result.Failure -> {
+                            val ex = result.getException()
+                            Log.e("getLoanById", "API Error: ${ex.message}")
+                            outputTextView.text = "Error: Could not fetch loan"
+                        }
+                    }
+                }
+            }
+        }
+    }
 
-}
+    private fun getLoansByMemberId(memberId: String)
+    {
+        val url = "BASE_URL/$memberId"
+        outputTextView.text = "Fetching loan for member: $memberId..."
 
-private fun createNewLoan() {
+        executor.execute {
+            url.httpGet().responseString { _, response, result ->
+                handler.post {
+                    when (result) {
+                        is Result.Success -> {
+                            try {
+                                //A member  can have multiple loans, so we can expect an array of loans nacl
+                                val loans =
+                                    Gson().fromJson(result.get(), Array<Loan>::class.java).toList()
+                                if (loans.isNotEmpty()) {
+                                    val formattedOutput =
+                                        loans.joinToString(separator = "\n\n") { loan ->
+                                            "Loan ID: ${loan.loanID}\nAmount: " +
+                                                    "${loan.amount}\nMember ID: ${loan.memberID}\nMessage: " +
+                                                    "${loan.message}"
+                                        }
+                                    outputTextView.text = formattedOutput
+                                } else {
+                                    outputTextView.text = "No loans found for memebr $memberId"
+                                }
+                            } catch (e: JsonSyntaxException) {
+                                Log.e("GetLoansByMemberId", "JSON parsing error: ${e.message}")
+                                outputTextView.text = "Error: Cold not parse server response"
+                            }
+                        }
+                        is Result.Failure -> {
+                            val ex = result.getException()
+                            Log.e("GetLoansByMemberId", "API Error: ${ex.message}")
+                            outputTextView.text = "Error: Could not fetch loans"
+                        }
+                    }
+                }
+            }
+        }
+    }
 
-}
+    private fun createNewLoan()
+    {
+        val url = "BASE_URL/"
+        outputTextView.text = "Creating a new loan"
 
-private fun deleteLoanById(id: Int) {
+        executor.execute {
+            //Create a dummy loan object to e-send to the server
+            val newLoan = LoanPost("15.99", "M6001", "Added by Android Studio")
+            //Convert the kotlin object into a JSON string so the server can understand it
+            val jsonBody = Gson().toJson(newLoan)
 
-}
+            //use .HttpPost
+            url.httpPost()
+                .jsonBody(jsonBody)
+                .responseString { _, response, result ->
+                    handler.post {
+                        when (result) {
+                            is Result.Success -> {
+                                //HTTP Status 201 means "Created successfully"
+                                if (response.statusCode == 201) {
+                                    try {
+                                        //the server send back the created loan
+                                        val createdLoan =
+                                            Gson().fromJson(result.get(), Loan::class.java)
+                                        outputTextView.text =
+                                            "Successfully created loan:\n\nLoand ID: " +
+                                                    "${createdLoan.loanID}\nAmount: ${createdLoan.amount}}"
+                                    } catch (e: JsonSyntaxException) {
+                                        Log.e("CreatedNewLoan", "JSON parsing error: ${e.message}")
+                                        outputTextView.text =
+                                            "Error: Cold not parse server response"
+                                    }
+                                } else {
+                                    outputTextView.text =
+                                        "Failed to create loan. Status: ${response.statusCode}"
+                                }
+                            }is Result.Failure -> {
+                                val ex = result.getException()
+                                Log.e("CreateNewLoan", "API Error: ${ex.message}")
+                                outputTextView.text = "Error: Could not create loan"
+                            }
+                        }
+                    }
+                }
+        }
+    }
 
-// a small helper function that forces the on-screen keyboard to close
-// We call this right after a button is pressed so the keyboard doesn't hide the result text
-private fun hideKeyboard() {
+    private fun deleteLoanById(id: Int) {
+        val url = "BASE_URL/$id"
+        outputTextView.text = "Deleting loan with ID: $id..."
 
+        executor.execute {
+            url.httpGet().responseString { _, response, _ ->
+                handler.post {
+                    when (response.statusCode) {
+                        204 -> { //HTTP 204 means "No Content" (Deletion was successful)
+                            outputTextView.text = "Successfully deleted loan with ID: $id"
+                        }
+
+                        404 -> { //HTTP 404 means "Not Found" (Nothing to delete)
+                            outputTextView.text = "Loan with ID: $id not found"
+                        }
+
+                        else -> { //Any other code is treated as an error
+                            Log.e("DeleteLoanById", "API Error: Status Code ${response.statusCode}")
+                            outputTextView.text = "Error: Could not delete loan. Status: ${response.statusCode}"
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // a small helper function that forces the on-screen keyboard to close
+    // We call this right after a button is pressed so the keyboard doesn't hide the result text
+    private fun hideKeyboard() {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.hideSoftInputFromWindow(inputIdEditText.windowToken, 0)
+    }
 }
